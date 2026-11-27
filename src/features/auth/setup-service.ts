@@ -2,6 +2,7 @@ import "server-only";
 import type { openDatabase } from "@/db/database";
 import { database } from "@/db/database";
 import { newId } from "./server";
+import { initializeHouseholdLedger } from "@/features/ledger/currency-period-service";
 
 type Store = ReturnType<typeof openDatabase>;
 export type SetupClaim = { attemptId: string; email: string; startedAt: number };
@@ -37,6 +38,7 @@ export function completeSetup(claim: SetupClaim, userId: string, group: { name: 
     const householdId = newId();
     store.sqlite.prepare("insert into household(id,name,default_currency,timezone,created_by,created_at,updated_at) values(?,?,?,?,?,?,?)").run(householdId, group.name, group.currency, group.timezone, userId, now, now);
     store.sqlite.prepare("insert into membership(household_id,user_id,role,created_at) values(?,?,'owner',?)").run(householdId, userId, now);
+    initializeHouseholdLedger(householdId, group.currency, userId, store, now);
     store.sqlite.prepare("insert into user_preference(user_id,active_household_id,updated_at) values(?,?,?)").run(userId, householdId, now);
     const result = store.sqlite.prepare(`update instance_state set status='initialized', initialized_at=?, provisioning_email=null, provisioning_started_at=null, provisioning_attempt_id=null, updated_at=?
       where id=1 and status='provisioning' and provisioning_attempt_id=?`).run(now, now, claim.attemptId);

@@ -7,6 +7,7 @@ import { database } from "@/db/database";
 import { instanceState } from "@/db/schema";
 import { resolveHouseholdContextForUser } from "./membership-service";
 import { env } from "@/lib/env";
+import { isSupportedCurrency } from "@/domain/money";
 
 export const hashToken = (value: string) => createHash("sha256").update(value).digest("hex");
 export const newBearerToken = () => randomBytes(32).toString("base64url");
@@ -119,7 +120,7 @@ export const validHouseholdInput = (name: unknown, currency: unknown, timezone: 
   const cleanName = typeof name === "string" ? name.trim() : "";
   const cleanCurrency = typeof currency === "string" ? currency.toUpperCase() : "";
   const cleanTimezone = typeof timezone === "string" ? timezone : "";
-  if (cleanName.length < 2 || cleanName.length > 80 || !env.supportedCurrencies.includes(cleanCurrency)) return null;
+  if (cleanName.length < 2 || cleanName.length > 80 || !isSupportedCurrency(cleanCurrency) || !env.supportedCurrencies.includes(cleanCurrency)) return null;
   try { new Intl.DateTimeFormat("en", { timeZone: cleanTimezone }).format(); } catch { return null; }
   return { name: cleanName, currency: cleanCurrency, timezone: cleanTimezone };
 };

@@ -22,6 +22,20 @@
       "when": 1795900000000,
       "tag": "0002_regular_squirrel_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795775159084,
+      "tag": "0003_nostalgic_hellfire_club",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795810871656,
+      "tag": "0004_sour_randall",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Product Requirements — annoying.
 
-Status: foundation proposal  
+Status: approved foundation; M4 expense-domain rules are defined in `M4_DOMAIN_DESIGN.md`.
 Tagline: **A little annoying. A lot of savings.**
 
 ## Vision and principles
@@ -35,8 +35,8 @@ Tagline: **A little annoying. A lot of savings.**
 Accept short, informal text such as `groceries countdown 85`, `rent 690`, or `car repair unexpected 350`. Persist:
 
 - Original input and a separately reviewable improved description.
-- Original amount/currency; currency defaults to the group currency but is overridable.
-- For foreign currency: exchange rate, rate date, and converted group-currency amount. Historical converted values never drift with later rates.
+- Ledger amount/currency resolved from the household currency period covering the expense date; optional foreign amount is separately preserved.
+- For foreign currency: an exact manual rate or actual-payment-derived ratio, explicit provenance, and an optional rate date only when known. Historical ledger values never reconvert or drift.
 - Expense date, creation timestamp, creator, category, frequency (`recurring` or `one-off`), and expectation (`expected` or `unexpected`).
 - For historical entries without exact time, optional `morning`, `afternoon`, or `evening`; never invent an exact time.
 
@@ -47,7 +47,7 @@ Expenses may also have optional, user-editable tags such as Household, Essential
 ### Activity, summaries, and budgets
 
 - Recent history with deterministic date grouping and group/date/category/classification filters.
-- Create, view, edit, and delete/recover according to an approved audit policy.
+- Create, view, edit, and delete/recover through immutable revisions and the participant-consent policy in `M4_DOMAIN_DESIGN.md`; there is no Owner override.
 - Weekly/monthly totals, trends, category distribution, recurring versus one-off, expected versus unexpected, member contribution, and current versus previous month where supported by data.
 - Optional monthly spending budget and savings target.
 - Charts use persisted records, shared styling, responsive tooltips, and adjacent accessible values.
@@ -96,12 +96,8 @@ Baseline after a usable slice: capture time/abandonment, correction rate, sugges
 
 ## Unresolved product decisions
 
-1. Detailed Owner/Member permission matrix, including who may edit others' expenses or delete data.
 3. Invitation expiry/revocation/reuse and public base URL.
 4. Password reset/recovery without mandatory email verification.
-5. Delete/audit policy and visible edit history.
-6. Category defaults/customization/retirement.
-7. Exchange-rate source, override, precision/rounding, unavailable-rate behavior, and provenance.
 8. Required capture fields versus fields confirmed after suggestions.
 8. Group-level AI credential encryption-key provisioning and rotation.
 10. Exact MVP boundary for recurring, budgets, and AI analysis if sequencing is needed.

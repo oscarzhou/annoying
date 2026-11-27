@@ -1,6 +1,6 @@
 # Implementation Plan — annoying.
 
-Status: M3 final closeout implemented and verified for review. M4 has not begun.
+Status: M3 accepted; M4.1 foundation completed; M4.2 participation and approval engine accepted with focused closeout implemented. M4.3–M4.4 remain future work.
 
 ## Proportionate workflow
 
@@ -69,7 +69,27 @@ Acceptance: forward migrations apply to clean and existing M3 databases; focused
 
 ## M4 — Real expense engine
 
-Extend the M3 SQLite/Drizzle foundation and its existing migration pipeline with persistent categories, tags, expenses, soft deletion/modification history, foreign-currency provenance, filtering, edits, historical autocomplete, financial queries, totals, and expense-backed charts. Do not create a second database or migration infrastructure. Preserve original input, precise money, group-local dates, optional time periods, independent/pending classifications, and exact reconciliation.
+`docs/M4_DOMAIN_DESIGN.md` is the authoritative design for M4. Extend the M3 SQLite/Drizzle foundation and existing migration pipeline; do not create a second database or direct-CRUD bypass.
+
+### M4.1 — Ledger foundation
+
+Add dated household currency periods and lifecycle backfill, exact BigInt/rational money rules, persistent household taxonomy, stable expense/immutable revision schema, the historical allocation-era draft, request/approval/idempotency primitives, and the pure participant-consent policy resolver. The allocation model in this completed milestone is superseded by the authoritative participation model and forward migration in M4.2. Currency settings cannot directly overwrite ledger currency; the public confirmed effective-date flow remains deferred. No public expense CRUD, approval routes, notifications, external FX, or real expense screens are included.
+
+Acceptance (historical M4.1 gate): clean and populated M3 migrations retain identity data; bootstrap and additional-household provisioning atomically create currency/taxonomy state; currency period boundaries, local dates/DST, exact 0/2/3-exponent money, FX provenance, then-current allocation checks, scope/immutability constraints, and approval policy matrices pass automated tests. M4.2 removes allocation runtime behavior and replaces it with non-monetary participation. Full M3 regressions, Playwright, production build, diff checks, implementation notes, and the review package pass under Node 22.23.1. Physical-device testing is not claimed for this non-interactive foundation.
+
+### M4.2 — Participation and approval engine
+
+Replace the superseded allocation draft with non-monetary participant sets by forward migration. Implement authorized create/update/delete/restore, decision, withdrawal, cancellation, detail/history, request inbox and notification services using sealed revision aggregates, frozen candidates, base-revision compare-and-swap, scoped idempotency fingerprints, membership-removal cancellation, and atomic actual-state transitions. Add foundational canonical actual/member aggregation with explicit currency scope; full reporting remains M4.4. Do not duplicate M4.1 database infrastructure.
+
+Acceptance: clean installs and empty M4.1 upgrades migrate; populated allocation-era databases fail before destructive change pending an approved lossless plan. Participant scope/sealing, immutable requests/decisions, client-observed revision conflicts, explicit cross-period amount/currency confirmation, archived taxonomy history, typed authorized reads, approval policy matrices, tombstone delete/restore, pending exclusion, membership cancellation actor provenance, idempotency, exact money/date bounds, durable notification dedupe/rollback and household/member metric semantics pass migrated-SQLite tests. The full lint, type, unit/integration, Playwright and production build gates pass under Node 22.23.1. No M4.3 UI or physical-device verification is claimed.
+
+### M4.3 — Real expense UX and notifications
+
+Wire real Capture, Activity/detail/history, approval inbox, currency-change confirmation, taxonomy controls, and in-app notification persistence to the M4.2 engine. Preserve Carbon/mobile behavior and perform physical-device review.
+
+### M4.4 — Insights and hardening
+
+Replace prototype totals and charts with canonical persisted queries, complete reconciliation/isolation/security coverage, migration/backup verification, and performance hardening.
 
 ## M5 — AI-native capture
 

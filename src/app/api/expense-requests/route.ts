@@ -1,0 +1,3 @@
+import { householdContext, requireIdentifier } from "@/features/auth/server";
+import { LedgerError, listApprovalRequests } from "@/features/ledger/expense-service";
+export async function GET(request: Request) { try { const householdId = requireIdentifier(new URL(request.url).searchParams.get("householdId"), "Household identifier"); const context = await householdContext(householdId); return Response.json(listApprovalRequests(householdId, context.session.user.id)); } catch (error) { if (error instanceof Response) return error; if (error instanceof LedgerError) return Response.json({ error: error.message }, { status: error.status }); return Response.json({ error: "Requests unavailable." }, { status: 500 }); } }
