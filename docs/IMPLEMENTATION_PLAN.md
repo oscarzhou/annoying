@@ -1,6 +1,6 @@
 # Implementation Plan — annoying.
 
-Status: M2.5 Part B Carbon migration implemented; final browser review in progress.
+Status: M3 final closeout implemented and verified for review. M4 has not begun.
 
 ## Proportionate workflow
 
@@ -33,6 +33,12 @@ Acceptance: explicit amount/currency/date win over inferred values; historical t
 
 Review gate: stop after Home, Capture, and shared-shell approval. Part B applies the approved Carbon language to Activity, Insights, Settings, and future authentication designs and resolves remaining M2 review findings without expanding into backend work.
 
+### M2.5 Part A.1 — Mobile interaction remediation
+
+Capture moved to a full-screen mobile route with normal document scrolling and keyboard-aware layout recovery. Searchable currency and category pickers, consistent date/time controls, improved history autocomplete, and deterministic tag suggestions were added without changing the shared draft or financial rules.
+
+Physical iPhone acceptance recorded 8 passes and 1 pending item: autocomplete. Numeric and text keyboards, currency selection, date reset, classification, tags, complete capture, and keyboard dismissal/layout recovery passed on the device. Autocomplete was subsequently verified by automated Chromium and WebKit browser tests for newly created session records, case-insensitive prefix/token/substring matching, unrelated-query suppression, and preservation of explicit fields. Browser emulation is supporting evidence and is not represented as additional physical-device verification.
+
 ## M2.5 Part B — Carbon completion
 
 Complete the Carbon migration across Activity, Insights, and Settings; keep one in-memory ledger and shared financial helpers; split oversized prototype screen boundaries; verify same-session capture autocomplete; and preserve the physically accepted Capture architecture. Settings must label prototype, preview, planned, and disconnected states honestly. Detailed M3 direction lives in `docs/M3_PROPOSAL.md`; no persistence or authentication belongs in Part B.
@@ -41,13 +47,29 @@ Acceptance: Activity is a compact searchable grouped ledger with exact filtered 
 
 ## M3 — Authentication, groups, and invitations
 
-Implement strong sessions/passwords, first-user bootstrap, invitation-only subsequent registration, multi-group switching, Owner/Member authorization, and single-use seven-day invitations. Every group read/write is server-authorized. Finalize recovery and detailed permissions in this milestone.
+Establish SQLite, Drizzle ORM, checked-in migration infrastructure, Better Auth tables, persisted instance initialisation state, households, memberships, and invitations. Implement strong sessions/passwords, operator-token-protected and concurrency-safe first-user bootstrap, restricted registration endpoints, invitation-only subsequent registration, multi-household switching, Owner/Member authorization, and single-use seven-day invitations. Every household read/write is server-authorized.
+
+Acceptance: bootstrap credential validation, initialisation-state persistence, concurrent and partial-failure recovery, and the actual Better Auth/application transaction boundary are verified; direct registration cannot bypass bootstrap or a valid invitation; household authorization rejects unauthenticated, non-member, cross-household, and forged-identity requests; invitation consumption is hash-at-rest, replay-safe, and concurrency-safe; the final Owner cannot be removed; prototype financial records and session storage never appear as real household data. Clean migrations, restart persistence, integration/security tests, mobile authentication flows, full quality gates, and production build pass.
 
 Review and approve `docs/M3_PROPOSAL.md` before implementation.
 
+### M3.1 — Household creation discoverability
+
+Physical-device feedback is corrected as follows: initial household creation during bootstrap passed; additional household creation was not verified because its entry point could not be found; household switching and cross-household data isolation were therefore not verified rather than failed; all other previously exercised physical-device flows passed.
+
+Expose Create household and current-household management inside the global selector even when the user has one household. Show every membership with role and default currency. Reuse the existing authenticated creation route and atomic SQLite write so the creator becomes Owner, the new household becomes active, and its real empty state appears immediately. Reject explicit household identifiers that are not memberships rather than falling back to another household.
+
+Acceptance: browser tests create and switch among multiple households, persist the active selection across refresh/navigation, verify currency/timezone/member/role context including different roles for one user, reject forged identifiers, and confirm real households never display prototype expenses. Physical iPhone verification subsequently passed additional household creation, switching, selection persistence, and household configuration isolation.
+
+### M3.2 — Security, concurrency, and recovery hardening
+
+Fence setup and invitation state transitions with unique attempt identifiers and conditional release/completion. Recover stale setup and invitation claims without allowing old requests to affect newer work. Keep Better Auth calls outside SQLite transactions, bind successful account identity to the auth response rather than client email, and never delete auth records as compensation. Make final-owner removal one immediate authorization/invariant/delete transaction. Normalize and restrict public registration paths, require exact origins and bounded JSON for mutations, validate supported household configuration, and use shared rate-limit keys unless an explicit trusted-proxy policy is configured.
+
+Acceptance: forward migrations apply to clean and existing M3 databases; focused integration tests use migrated temporary SQLite and the production services to cover fencing, recovery, revocation, atomic membership/consumption, final-owner invariants, and normalized registration restrictions. Endpoint/browser tests cover missing/forged identifiers, stale membership, logout/session isolation, invitation replay, and prototype-data isolation. Lint, typecheck, unit/integration, Playwright, and production build pass under Node 22.23.1. Physical M3/M3.1 acceptance remains valid; M3.2 security flows are browser-verified unless explicitly recorded as retested on hardware.
+
 ## M4 — Real expense engine
 
-Add Drizzle/SQLite migrations and persistent categories, expenses, soft deletion/history, foreign-currency provenance, filtering, edits, historical autocomplete, totals, and expense-backed charts. Preserve original input, precise money, group-local dates, optional time periods, independent/pending classifications, and exact reconciliation.
+Extend the M3 SQLite/Drizzle foundation and its existing migration pipeline with persistent categories, tags, expenses, soft deletion/modification history, foreign-currency provenance, filtering, edits, historical autocomplete, financial queries, totals, and expense-backed charts. Do not create a second database or migration infrastructure. Preserve original input, precise money, group-local dates, optional time periods, independent/pending classifications, and exact reconciliation.
 
 ## M5 — AI-native capture
 

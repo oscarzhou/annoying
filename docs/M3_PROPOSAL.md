@@ -1,6 +1,6 @@
 # M3 Proposal — Identity, Households, and Invitations
 
-Status: proposed for review; no M3 implementation has started.
+Status: approved and implemented for M3 review.
 
 ## Recommended shape
 
@@ -24,7 +24,7 @@ Keep authorization in Annoying application services. The auth library proves ide
 - Rate limits for login, registration, and invitation redemption, stored in SQLite for the single-instance deployment.
 - Single-use invitation tokens generated with a CSPRNG, hashed at rest, seven-day expiry, explicit revoke/consume timestamps.
 - No tokens, passwords, financial free text, or session values in logs or browser bundles.
-- Database transactions enabled for auth/session operations where supported; migrations run explicitly after backup.
+- The compatibility spike confirmed that the asynchronous Better Auth Drizzle transaction callback is not supported by synchronous `better-sqlite3`; the adapter therefore runs sequentially. Annoying bootstrap and invitation claims/finalisation use explicit synchronous SQLite transactions plus recoverable provisioning states. Do not assume an external Drizzle transaction encloses Better Auth calls. Migrations run explicitly after backup.
 
 ## Required tests and acceptance
 
