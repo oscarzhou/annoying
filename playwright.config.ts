@@ -9,10 +9,19 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "npm run start -- -p 3100",
+    command: "node scripts/prepare-e2e.mjs && npm run start -- -p 3100",
     url: "http://127.0.0.1:3100",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      DATABASE_PATH: "./data/e2e.db",
+      BETTER_AUTH_SECRET: "e2e-only-secret-not-for-production-0000000000001",
+      BETTER_AUTH_URL: "http://127.0.0.1:3100",
+      APP_BASE_URL: "http://127.0.0.1:3100",
+      SETUP_TOKEN: "e2e-operator-token",
+      TRUSTED_ORIGINS: "http://127.0.0.1:3100",
+      ALLOW_DEMO_MODE: "true",
+    },
   },
   projects: [
     { name: "mobile-320", use: { ...devices["Desktop Chrome"], viewport: { width: 320, height: 740 } } },

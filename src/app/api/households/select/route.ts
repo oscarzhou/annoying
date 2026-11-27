@@ -1,0 +1,4 @@
+import { database } from "@/db/database";
+import { userPreference } from "@/db/schema";
+import { assertTrustedOrigin, householdContext, readJsonBody, requireIdentifier } from "@/features/auth/server";
+export async function POST(request: Request) { try { assertTrustedOrigin(request); const body = await readJsonBody(request); const context = await householdContext(requireIdentifier(body.householdId, "Household identifier")); const now = new Date(); await database.db.insert(userPreference).values({ userId: context.session.user.id, activeHouseholdId: context.active.household.id, updatedAt: now }).onConflictDoUpdate({ target: userPreference.userId, set: { activeHouseholdId: context.active.household.id, updatedAt: now } }); return Response.json({ ok: true }); } catch (error) { if (error instanceof Response) return error; return Response.json({ error: "Household could not be selected." }, { status: 500 }); } }

@@ -1,6 +1,6 @@
 # Architecture — annoying.
 
-Status: approved foundation; M2.5 interactive prototype implemented, persistence pending.
+Status: M3.2 identity and household security hardening implemented; persistent expenses pending M4.
 
 ## Shape and stack
 
@@ -75,9 +75,19 @@ Expense creation and in-app notification records commit together in one SQLite t
 - Forward migrations run explicitly after a consistent backup; restore is exercised on a disposable instance.
 - Pin Node/package-manager versions in a single container/service with persistent volume, health checks, instance encryption secret, public base URL, and operator-owned backups.
 
+M3 pins Better Auth 1.7.28, Drizzle ORM 0.45.4, Drizzle Kit 0.31.11, and `better-sqlite3` 12.11.1. Node 22.23.1 is the selected and supported runtime. The Better Auth Drizzle adapter’s async transaction callback is incompatible with synchronous `better-sqlite3`, so adapter-level transactions are disabled. Annoying uses explicit synchronous SQLite transactions for bootstrap and invitation claims/finalisation and durable provisioning states for recovery; external Drizzle transactions never attempt to enclose Better Auth calls.
+
+The singleton `instance_state` is authoritative for bootstrap, not the user count. Setup requires an operator secret and a unique fenced attempt identifier. It delegates password/session creation to Better Auth outside application transactions, then transactionally creates the first household/Owner only if that exact attempt still owns the claim. Stale recovery conditionally clears only the observed attempt, so an old request cannot release or complete a newer one. Retrying after auth creation signs into that same account; application code never deletes auth records as compensation.
+
+Direct Better Auth registration is denied for normalized sign-up paths and all methods by the public route wrapper. Invitation tokens are random, hashed at rest, seven-day, and revocable. A short-lived unique claim fences every acceptance; completion verifies claim ownership, expiry, revocation, and token expiry before atomically creating membership, consuming the invitation, and selecting the household. Release is conditional on the same claim identifier. No SQLite transaction spans an awaited Better Auth call. Final-owner removal is one immediate transaction that revalidates the acting Owner, target membership, owner invariant, and deletion. Explicit household operations reject missing or unauthorized identifiers rather than selecting a fallback.
+
+An authenticated account with no household memberships is restricted to accepting a valid invitation or logging out. It cannot enter the household application or create a household. Existing members may create additional households; the creation transaction revalidates a current membership. Household configuration and invitation writes likewise revalidate the required role inside their immediate write transaction. Unexpected database/application failures propagate and are never interpreted as a missing-membership state.
+
+M3.1 databases may contain a stale `provisioning` row with no attempt identifier after the M3.2 column migration. Operator-token-protected recovery may clear only a stale row whose attempt remains null and whose observed start time still matches; initialized instances are never reset and authentication records are untouched.
+
 ## Security and privacy
 
-Keep secrets, invitation tokens, and free-text expenses out of client bundles, logs, and errors. Validate startup config; apply least filesystem privilege, CSRF-safe same-origin mutations, Secure/HttpOnly/SameSite cookies, headers, bounded inputs, and rate limits. No telemetry by default. External transfer occurs only for configured AI with disclosure and bounded payloads.
+Keep secrets, invitation tokens, and free-text expenses out of client bundles, logs, and errors. Validate startup config; apply least filesystem privilege, required exact-origin checks for browser mutations, Secure/HttpOnly/SameSite cookies, headers, bounded decoded request bodies, and rate limits. Client IP headers are ignored by default and requests share a conservative limiter key. Per-client proxy keys require both an explicit header allowlist and trusted proxy CIDRs, with an origin reachable only through proxies that replace client-supplied headers. No telemetry by default. External transfer occurs only for configured AI with disclosure and bounded payloads.
 
 ## Testing and performance
 
@@ -91,5 +101,5 @@ Prefer Server Components, authorized direct queries, bounded pagination, selecte
 
 ## Open decisions
 
-Auth library/recovery and detailed Owner/Member permissions; SQLite driver; exchange provider and precision; group-level AI key rotation; audit/retention; single-container TLS/base URL/backup/RPO/RTO.
+Self-hosted account recovery; future expense edit/delete permissions; exchange provider and precision; group-level AI key rotation; audit/retention; single-container TLS/base URL/backup/RPO/RTO; trusted reverse-proxy client-IP headers.
 

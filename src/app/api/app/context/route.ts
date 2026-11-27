@@ -1,0 +1,6 @@
+import { eq } from "drizzle-orm";
+import { database } from "@/db/database";
+import { invitation, membership, user } from "@/db/schema";
+import { householdContext } from "@/features/auth/server";
+
+export async function GET() { try { const context = await householdContext(); const members = await database.db.select({ id: user.id, name: user.name, email: user.email, role: membership.role }).from(membership).innerJoin(user, eq(membership.userId, user.id)).where(eq(membership.householdId, context.active.household.id)); const invites = context.active.role === "owner" ? await database.db.select({ id: invitation.id, expiresAt: invitation.expiresAt, revokedAt: invitation.revokedAt, consumedAt: invitation.consumedAt }).from(invitation).where(eq(invitation.householdId, context.active.household.id)) : []; return Response.json({ user: { id: context.session.user.id, name: context.session.user.name, email: context.session.user.email }, active: { ...context.active.household, role: context.active.role }, households: context.memberships.map((item) => ({ ...item.household, role: item.role })), members, invitations: invites }); } catch (error) { if (error instanceof Response) return error; return Response.json({ error: "Context unavailable" }, { status: 500 }); } }
