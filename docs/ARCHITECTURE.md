@@ -1,6 +1,6 @@
 # Architecture — annoying.
 
-Status: M4.2 participation and approval engine accepted and focused closeout implemented; real expense UI and full financial reporting remain M4.3–M4.4.
+Status: M4.2 participation and approval engine accepted. M4.3 connects that engine to real Capture, Activity, approvals, notifications, currency periods, and taxonomy, including the closeout simplifications. AI-assisted Capture is M4.4. Financial reporting is M4.5.
 
 ## Shape and stack
 
@@ -15,7 +15,7 @@ Mobile-first browser
   -> optional outbound AI adapters (OpenAI, Anthropic, xAI)
 ```
 
-AI is optional. The future expense workflow completes independently of AI. In-app notification records will be created in the same SQLite transaction as request/finalization events in M4.3. Do not add a worker, event bus, outbox processor, or external queue without a concrete external-delivery requirement.
+AI is optional. Manual expense recording completes independently of AI. In-app notification records are created in the same SQLite transaction as request and finalization events. M4.3 reads and marks them read in the product UI. Do not add a worker, event bus, outbox processor, or external queue without a concrete external-delivery requirement.
 
 ## Boundaries
 
@@ -42,7 +42,7 @@ The domain imports no Next.js, React, Drizzle, or AI SDK. UI never imports SQLit
 - `household_currency_period` resolves the ledger currency for a local expense date using contiguous half-open intervals.
 - `category`, `tag`, and immutable revision assignments use stable household identity and archival rather than destructive deletion.
 - `expense` is stable identity/current-state; `expense_revision` preserves exact ledger/foreign details and all corrected content; `expense_participant` records full-amount analytical involvement by stable user ID, independently of membership lifecycle and without shares or allocation amounts.
-- `expense_request`, `expense_approval`, and scoped `expense_idempotency` records provide immutable workflow history and retry safety. M4.2 exposes only authenticated household-scoped ledger APIs; M4.1 exposed no public ledger mutation API.
+- `expense_request`, `expense_approval`, and scoped `expense_idempotency` records provide immutable workflow history and retry safety. Authenticated household-scoped ledger APIs serve the real product UI. M4.3 adds read-only currency-period and taxonomy routes plus one request-detail read; it does not replace the M4.2 write engine.
 - `recurring_rule` and `expense_suggestion`, separate from actual expenses, with due state, source, confirmation link, and dedupe key.
 - `notification` with recipient/read state and history metadata.
 - `group_budget` for monthly budget/savings target.
@@ -69,7 +69,7 @@ Invitation bearer tokens are hashed at rest, expiring, revocable, and transactio
 
 Actual expenses, rules, and suggestions use separate tables/state transitions. Confirmation transactionally creates one linked expense. A uniqueness key prevents duplicate suggestions for a rule/due period.
 
-M4.3 adds in-app notification persistence to the same transaction as the relevant request/finalization event. Read-state changes are ordinary authorized writes. External delivery is later scope and must justify asynchronous infrastructure.
+Notification rows are written in the same transaction as the relevant request or finalization event. Mark-as-read is an ordinary authorized write for the recipient in that household and does not resolve the request. The list query stays bounded; the unread count is a separate count. External delivery is later scope and must justify asynchronous infrastructure.
 
 ## SQLite and deployment
 

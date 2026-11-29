@@ -1,6 +1,10 @@
 import "server-only";
 import path from "node:path";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { provisionMissingDefaultCategories } from "@/features/ledger/taxonomy-service";
+import { applySqlMigrations } from "./apply-sql-migrations";
 import { database } from "./database";
 
-export function runMigrations() { migrate(database.db, { migrationsFolder: path.join(process.cwd(), "drizzle") }); }
+export function runMigrations() {
+  applySqlMigrations(database.sqlite, path.join(process.cwd(), "drizzle"));
+  provisionMissingDefaultCategories(database);
+}

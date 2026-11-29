@@ -1,6 +1,6 @@
 # Implementation Plan — annoying.
 
-Status: M3 accepted; M4.1 foundation completed; M4.2 participation and approval engine accepted with focused closeout implemented. M4.3–M4.4 remain future work.
+Status: M3 accepted; M4.1 foundation completed; M4.2 participation and approval engine accepted. M4.3 real expense UX and focused closeout is the current milestone. Later milestones are M4.4 AI-assisted Capture, M4.5 Financial Queries and Insights, M5 AI memory, M6 recurring expenses and budgets, and M7 production release.
 
 ## Proportionate workflow
 
@@ -85,19 +85,25 @@ Acceptance: clean installs and empty M4.1 upgrades migrate; populated allocation
 
 ### M4.3 — Real expense UX and notifications
 
-Wire real Capture, Activity/detail/history, approval inbox, currency-change confirmation, taxonomy controls, and in-app notification persistence to the M4.2 engine. Preserve Carbon/mobile behavior and perform physical-device review.
+Connect the accepted M4.2 engine to authenticated Capture, Activity, expense detail and history, the Approval Inbox, the Notification Centre, currency-period settings, category and tag management, and a minimal real Home. Manual capture stays independent of AI. Ledger currency comes from the expense date's currency period. A current participant may directly update description and time of day; any other update follows the ordinary approval policy. The server compares canonical content and does not accept a client skip-approval flag. Pending requests stay out of actual spending. UPDATE, DELETE and RESTORE send the revision the user observed. Notification reads stay recipient-scoped and do not resolve approvals. Only a current Owner can change currency. Any current member can create, rename, and archive categories and tags after an explicit action; inference may select an existing category but must not create one. Referenced taxonomy is archived, not deleted. GET taxonomy is read-only. Prototype `/demo` data stays isolated from real households. AI-assisted capture is M4.4. Financial queries, search, and Insights are M4.5. No AI provider, external FX, splitting, settlement, recurring automation, or push delivery in this closeout.
 
-### M4.4 — Insights and hardening
+Acceptance: self and shared capture, the description and time-of-day exception, approval and rejection, pending edits, stale revision conflicts, delete and restore, withdrawal, notification deep links, currency periods, explicit category creation, and household isolation pass against persisted synthetic households. Physical-device testing is a checklist in `M4.3_CLOSEOUT_REPORT.md` and is not claimed by automation.
 
-Replace prototype totals and charts with canonical persisted queries, complete reconciliation/isolation/security coverage, migration/backup verification, and performance hardening.
+### M4.4 — AI-assisted Capture
 
-## M5 — AI-native capture
+Add reviewable category and tag suggestions for capture. Do not start financial analytics here. Manual capture remains usable when AI is unavailable. New suggested categories still require explicit confirmation before creation. Default CI uses no paid provider calls.
 
-Add OpenAI, Anthropic, and xAI provider adapters, structured description and classification/tag suggestions, bounded group memory, correction feedback, and encrypted server-side credential handling. Manual capture remains independent, AI output stays reviewable, and default CI uses no paid calls.
+### M4.5 — Financial Queries and Insights
 
-## M6 — Financial intelligence
+Replace prototype totals and charts with canonical persisted queries, search, historical autocomplete, reconciliation, and period-aware reporting. Do not combine unlike currencies.
 
-Create expense and in-app notification records in one SQLite transaction. Add recurring rules and due suggestions with durable deduplication, budgets, notifications, and user-initiated AI financial insights that visibly separate deterministic facts from generated interpretation. Actuals, rules, and suggestions remain separate.
+## M5 — AI memory and personalization
+
+Add bounded group memory, correction feedback, and encrypted server-side credential handling. Manual capture remains independent and AI output stays reviewable.
+
+## M6 — Recurring expenses, budgets, and financial intelligence
+
+Add recurring rules and due suggestions with durable deduplication, budgets, and user-initiated insights that keep deterministic facts separate from generated interpretation. Actuals, rules, and suggestions remain separate.
 
 ## M7 — Production release
 

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { openDatabase } from "@/db/database";
 import { claimSetup, completeSetup } from "@/features/auth/setup-service";
 import { addLocalDays, effectiveHouseholdCurrency, householdLocalDate, initializeHouseholdLedger, resolveCurrencyPeriod, scheduleHouseholdCurrencyChange } from "./currency-period-service";
-import { archiveCategory, seedDefaultCategories } from "./taxonomy-service";
+import { archiveCategory, createCategory, DEFAULT_CATEGORIES, listCategories, provisionMissingDefaultCategories, seedDefaultCategories } from "./taxonomy-service";
 
 const directories: string[] = [];
 function store() {
@@ -56,14 +56,18 @@ describe("M4.1 migrations and household lifecycle", () => {
     const db = openDatabase(filename);
     expect(db.sqlite.prepare("select email from user where id='u'").get()).toEqual({ email: "u@example.test" });
     expect(db.sqlite.prepare("select currency,effective_from effectiveFrom from household_currency_period where household_id='h'").get()).toEqual({ currency: "KWD", effectiveFrom: "0001-01-01" });
-    expect(db.sqlite.prepare("select count(*) count from category where household_id='h'").get()).toEqual({ count: 15 }); db.sqlite.close();
+    expect(db.sqlite.prepare("select count(*) count from category where household_id='h'").get()).toEqual({ count: 15 });
+    seedDefaultCategories("h", db);
+    expect(db.sqlite.prepare("select count(*) count from category where household_id='h'").get()).toEqual({ count: DEFAULT_CATEGORIES.length });
+    expect(db.sqlite.prepare("select label from category where household_id='h' and key='socializing'").get()).toEqual({ label: "Socializing" });
+    db.sqlite.close();
   });
 
   test("bootstrap creates period and taxonomy atomically and rolls back injected business failure", () => {
     const db = store(); addUser(db, "owner"); const claim = claimSetup("owner@example.test", db);
     completeSetup(claim, "owner", { name: "Home", currency: "JPY", timezone: "Pacific/Auckland" }, db);
     expect(db.sqlite.prepare("select currency from household_currency_period").get()).toEqual({ currency: "JPY" });
-    expect(db.sqlite.prepare("select count(*) count from category").get()).toEqual({ count: 15 }); db.sqlite.close();
+    expect(db.sqlite.prepare("select count(*) count from category").get()).toEqual({ count: DEFAULT_CATEGORIES.length }); db.sqlite.close();
 
     const failed = store(); addUser(failed, "failed"); const failedClaim = claimSetup("failed@example.test", failed);
     failed.sqlite.exec("create trigger reject_categories before insert on category begin select raise(abort, 'injected'); end");
@@ -81,7 +85,7 @@ describe("M4.1 migrations and household lifecycle", () => {
     expect(db.sqlite.prepare("select 1 from household where id='new'").get()).toBeUndefined();
     db.sqlite.prepare("insert into household(id,name,default_currency,timezone,created_by,created_at,updated_at) values('new','New','NZD','Pacific/Auckland','owner',?,?)").run(now, now);
     initializeHouseholdLedger("new", "NZD", "owner", db, now); seedDefaultCategories("new", db, now);
-    expect(db.sqlite.prepare("select count(*) count from category where household_id='new'").get()).toEqual({ count: 15 }); db.sqlite.close();
+    expect(db.sqlite.prepare("select count(*) count from category where household_id='new'").get()).toEqual({ count: DEFAULT_CATEGORIES.length }); db.sqlite.close();
   });
 });
 
@@ -143,5 +147,19 @@ describe("ledger constraints and historical preservation", () => {
     db.sqlite.prepare("delete from membership where household_id='home' and user_id='participant'").run();
     expect(db.sqlite.prepare("select user_id userId from expense_participant where user_id='participant'").get()).toEqual({ userId: "participant" });
     expect(() => db.sqlite.prepare("update expense_revision set description='Changed' where id=?").run(revision.id)).toThrow(/immutable/); db.sqlite.close();
+  });
+
+  test("does not create a category while listing and rejects a normalized duplicate including an archived name", () => {
+    const db = store(); addHousehold(db);
+    const before = listCategories("home", db).length;
+    expect(listCategories("home", db)).toHaveLength(before);
+    provisionMissingDefaultCategories(db);
+    expect(listCategories("home", db)).toHaveLength(DEFAULT_CATEGORIES.length);
+    expect(() => createCategory({ householdId: "home", label: "  Groceries " }, db)).toThrow(/already exists/);
+    const created = createCategory({ householdId: "home", label: "Ferry" }, db);
+    archiveCategory("home", created.id, db);
+    expect(() => createCategory({ householdId: "home", label: "ferry" }, db)).toThrow(/already exists/);
+    expect(listCategories("home", db).filter((category) => category.archivedAt === null).some((category) => category.label === "Ferry")).toBe(false);
+    db.sqlite.close();
   });
 });
