@@ -1,6 +1,6 @@
 # Architecture — annoying.
 
-Status: approved foundation; M2.5 interactive prototype implemented, persistence pending.
+Status: M4.2 participation and approval engine accepted and focused closeout implemented; real expense UI and full financial reporting remain M4.3–M4.4.
 
 ## Shape and stack
 
@@ -15,7 +15,7 @@ Mobile-first browser
   -> optional outbound AI adapters (OpenAI, Anthropic, xAI)
 ```
 
-AI is optional. Expense persistence completes independently. MVP in-app notification records are created in the same SQLite transaction as the expense. Do not add a worker, event bus, outbox processor, or external queue without a concrete external-delivery requirement.
+AI is optional. The future expense workflow completes independently of AI. In-app notification records will be created in the same SQLite transaction as request/finalization events in M4.3. Do not add a worker, event bus, outbox processor, or external queue without a concrete external-delivery requirement.
 
 ## Boundaries
 
@@ -33,23 +33,26 @@ tests/                   integration helpers and Playwright suites
 
 The domain imports no Next.js, React, Drizzle, or AI SDK. UI never imports SQLite. Avoid broad barrel exports, generic repositories over one adapter, and provider-specific types outside adapters.
 
-## Proposed data model
+## Ledger data model
+
+`docs/M4_DOMAIN_DESIGN.md` is authoritative for ledger business rules. M4.1 introduced dated household currency periods, stable expenses, immutable revisions and an allocation-era draft schema. M4.2 supersedes that draft with non-monetary participant sets, sealed revision aggregates, transactional request/approval services, durable notifications and scoped idempotency. Actuals are only non-deleted expenses whose current confirmed revision pointer references a sealed proposal applied through an approved request; proposals are never actuals implicitly.
 
 - `user`, `session`, plus selected auth support records.
 - `expense_group`, `group_member`, `group_invitation` with roles and secure token lifecycle.
-- `category` with stable group/default identity, label, icon/color keys, active state, and order.
-- `expense_tag` plus an `expense_tag_assignment` join record. Tags are group-scoped, optional, and independent from category/frequency/expectation; suggested tags are not assignments until confirmed.
-- `expense`: group/creator, original input, confirmed description, original amount/currency, converted group amount, exchange rate/date/source, expense date, optional time-period enum, exact timestamp only if supplied, and independent category/frequency/expectation.
+- `household_currency_period` resolves the ledger currency for a local expense date using contiguous half-open intervals.
+- `category`, `tag`, and immutable revision assignments use stable household identity and archival rather than destructive deletion.
+- `expense` is stable identity/current-state; `expense_revision` preserves exact ledger/foreign details and all corrected content; `expense_participant` records full-amount analytical involvement by stable user ID, independently of membership lifecycle and without shares or allocation amounts.
+- `expense_request`, `expense_approval`, and scoped `expense_idempotency` records provide immutable workflow history and retry safety. M4.2 exposes only authenticated household-scoped ledger APIs; M4.1 exposed no public ledger mutation API.
 - `recurring_rule` and `expense_suggestion`, separate from actual expenses, with due state, source, confirmation link, and dedupe key.
 - `notification` with recipient/read state and history metadata.
 - `group_budget` for monthly budget/savings target.
 - `ai_configuration` (scope unresolved), encrypted credential envelope, provider/model; `ai_suggestion`/correction evidence and `ai_insight` with deterministic inputs and generated interpretation.
 
-Use stable application IDs, foreign keys, unique/check constraints, and explicit group scope. Amounts use integer minor units; rates use an approved precise decimal/integer ratio and rounding rule. Calendar expense dates remain separate from UTC creation timestamps. Never create an instant for a coarse time period.
+Use stable application IDs, foreign keys, unique/check constraints, transaction-time guards, and explicit household scope. Stored amounts are positive safe-range integer minor units; BigInt intermediates and exact rational rates use half-up final rounding. Rate direction is ledger major units per foreign major unit. Calendar expense dates remain separate from UTC creation timestamps. Never create an instant for a coarse time period.
 
 ## Authorization and writes
 
-Server code resolves a secure same-origin session. Every group read/write proves membership and permission; client IDs are untrusted selectors. Writes validate runtime input and commit expense plus in-app notification records atomically. Route revalidation follows the commit. External delivery and AI remain independent and can never undo an expense.
+Server code resolves a secure same-origin session. Every household read/write proves current membership and permission; client IDs are untrusted selectors. M4.2 requires the client-observed revision for update/delete/restore, rejects a stale value before proposal construction, and retains finalization CAS. Cross-period updates require a matching explicit target amount/currency confirmation and never reconvert or relabel history. The engine atomically validates immutable candidates, sealed proposals, idempotency, finalization, notifications, and membership-removal cancellation. External delivery and AI remain independent and can never undo an expense.
 
 Invitation bearer tokens are hashed at rest, expiring, revocable, and transactionally consumed. Auth must provide strong password hashing, session rotation, cookie protections, sensitive-endpoint rate limits, and documented bootstrap/recovery.
 
@@ -66,7 +69,7 @@ Invitation bearer tokens are hashed at rest, expiring, revocable, and transactio
 
 Actual expenses, rules, and suggestions use separate tables/state transitions. Confirmation transactionally creates one linked expense. A uniqueness key prevents duplicate suggestions for a rule/due period.
 
-Expense creation and in-app notification records commit together in one SQLite transaction. Read-state changes are ordinary authorized writes. External delivery is later scope and must justify any asynchronous infrastructure.
+M4.3 adds in-app notification persistence to the same transaction as the relevant request/finalization event. Read-state changes are ordinary authorized writes. External delivery is later scope and must justify asynchronous infrastructure.
 
 ## SQLite and deployment
 
@@ -75,9 +78,19 @@ Expense creation and in-app notification records commit together in one SQLite t
 - Forward migrations run explicitly after a consistent backup; restore is exercised on a disposable instance.
 - Pin Node/package-manager versions in a single container/service with persistent volume, health checks, instance encryption secret, public base URL, and operator-owned backups.
 
+M3 pins Better Auth 1.7.28, Drizzle ORM 0.45.4, Drizzle Kit 0.31.11, and `better-sqlite3` 12.11.1. Node 22.23.1 is the selected and supported runtime. The Better Auth Drizzle adapter’s async transaction callback is incompatible with synchronous `better-sqlite3`, so adapter-level transactions are disabled. Annoying uses explicit synchronous SQLite transactions for bootstrap and invitation claims/finalisation and durable provisioning states for recovery; external Drizzle transactions never attempt to enclose Better Auth calls.
+
+The singleton `instance_state` is authoritative for bootstrap, not the user count. Setup requires an operator secret and a unique fenced attempt identifier. It delegates password/session creation to Better Auth outside application transactions, then transactionally creates the first household/Owner only if that exact attempt still owns the claim. Stale recovery conditionally clears only the observed attempt, so an old request cannot release or complete a newer one. Retrying after auth creation signs into that same account; application code never deletes auth records as compensation.
+
+Direct Better Auth registration is denied for normalized sign-up paths and all methods by the public route wrapper. Invitation tokens are random, hashed at rest, seven-day, and revocable. A short-lived unique claim fences every acceptance; completion verifies claim ownership, expiry, revocation, and token expiry before atomically creating membership, consuming the invitation, and selecting the household. Release is conditional on the same claim identifier. No SQLite transaction spans an awaited Better Auth call. Final-owner removal is one immediate transaction that revalidates the acting Owner, target membership, owner invariant, and deletion. Explicit household operations reject missing or unauthorized identifiers rather than selecting a fallback.
+
+An authenticated account with no household memberships is restricted to accepting a valid invitation or logging out. It cannot enter the household application or create a household. Existing members may create additional households; the creation transaction revalidates a current membership. Household configuration and invitation writes likewise revalidate the required role inside their immediate write transaction. Unexpected database/application failures propagate and are never interpreted as a missing-membership state.
+
+M3.1 databases may contain a stale `provisioning` row with no attempt identifier after the M3.2 column migration. Operator-token-protected recovery may clear only a stale row whose attempt remains null and whose observed start time still matches; initialized instances are never reset and authentication records are untouched.
+
 ## Security and privacy
 
-Keep secrets, invitation tokens, and free-text expenses out of client bundles, logs, and errors. Validate startup config; apply least filesystem privilege, CSRF-safe same-origin mutations, Secure/HttpOnly/SameSite cookies, headers, bounded inputs, and rate limits. No telemetry by default. External transfer occurs only for configured AI with disclosure and bounded payloads.
+Keep secrets, invitation tokens, and free-text expenses out of client bundles, logs, and errors. Validate startup config; apply least filesystem privilege, required exact-origin checks for browser mutations, Secure/HttpOnly/SameSite cookies, headers, bounded decoded request bodies, and rate limits. Client IP headers are ignored by default and requests share a conservative limiter key. Per-client proxy keys require both an explicit header allowlist and trusted proxy CIDRs, with an origin reachable only through proxies that replace client-supplied headers. No telemetry by default. External transfer occurs only for configured AI with disclosure and bounded payloads.
 
 ## Testing and performance
 
@@ -91,5 +104,5 @@ Prefer Server Components, authorized direct queries, bounded pagination, selecte
 
 ## Open decisions
 
-Auth library/recovery and detailed Owner/Member permissions; SQLite driver; exchange provider and precision; group-level AI key rotation; audit/retention; single-container TLS/base URL/backup/RPO/RTO.
+Self-hosted account recovery; group-level AI key rotation; audit/retention beyond immutable revisions; single-container TLS/base URL/backup/RPO/RTO; trusted reverse-proxy client-IP headers. External exchange-rate providers are not part of the approved M4 ledger path.
 

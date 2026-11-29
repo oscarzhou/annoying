@@ -1,0 +1,3 @@
+import { assertTrustedOrigin, consumeRateLimit, readJsonBody, requestRateLimitKey, validSetupToken } from "@/features/auth/server";
+import { recoverStaleSetup } from "@/features/auth/setup-service";
+export async function POST(request: Request) { try { assertTrustedOrigin(request); consumeRateLimit(requestRateLimitKey(request, "setup-recovery"), 3, 60_000); const body = await readJsonBody(request); if (!validSetupToken(body.setupToken)) return Response.json({ error: "Setup credentials are invalid." }, { status: 403 }); return Response.json({ recovered: recoverStaleSetup() }); } catch (error) { if (error instanceof Response) return error; return Response.json({ error: "Recovery failed." }, { status: 500 }); } }

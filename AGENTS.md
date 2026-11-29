@@ -2,6 +2,8 @@
 
 This repository contains **Annoying**, styled **annoying.**, a mobile-first, self-hosted, AI-assisted group expense tracker. The approved product visual system is **Carbon**, a dark cyber-minimal system defined only in `docs/DESIGN.md`. This file is mandatory guidance for every coding agent. Product requirements live in `docs/PRD.md`, technical decisions in `docs/ARCHITECTURE.md`, and delivery gates in `docs/IMPLEMENTATION_PLAN.md`.
 
+The approved expense, currency-period, participation, revision, and approval rules are defined authoritatively in `docs/M4_DOMAIN_DESIGN.md`. Read it before any ledger-related change; it supersedes older allocation-era wording. A participant is associated with the full expense for member analytics but has no stored monetary share, debt, or settlement balance.
+
 ## Before changing code
 
 1. Read the relevant project documentation and inspect the existing implementation, tests, and `components.json`.

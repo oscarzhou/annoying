@@ -1,3 +1,3 @@
-import { PrototypeApp } from "@/features/prototype/prototype-app";
-
-export default function InsightsPage() { return <PrototypeApp />; }
+import { AuthenticatedApp } from "@/features/app/authenticated-app";
+export const dynamic = "force-dynamic";
+export default function InsightsPage() { return <AuthenticatedApp />; }

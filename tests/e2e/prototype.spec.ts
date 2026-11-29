@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
 });
 
 test("navigates all screens without overflow or covered content", async ({ page }) => {
@@ -27,7 +27,7 @@ test("capture route saves once and reconciles across Home and Activity", async (
   await page.getByLabel("Amount", { exact: true }).fill("24.50");
   await page.locator("#capture-description").fill("Lunch at the wharf");
   await page.getByRole("button", { name: /Save expense/ }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/demo$/);
   await expect(page.getByRole("button", { name: /Lunch at the wharf/ })).toContainText("$24.50");
   await page.getByRole("link", { name: "Activity", exact: true }).first().click();
   await expect(page.getByText("16 transactions · $2,577.36")).toBeVisible();
