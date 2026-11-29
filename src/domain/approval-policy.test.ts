@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { evaluateApprovalDecision, resolveApprovalPolicy } from "./approval-policy";
+import { evaluateApprovalDecision, isMetadataOnlyUpdate, resolveApprovalPolicy, type MetadataRevision } from "./approval-policy";
 
 const resolve = (operation: "create" | "update" | "delete" | "restore", oldParticipantIds: string[], newParticipantIds: string[], currentMemberIds = ["a", "b", "c"]) =>
   resolveApprovalPolicy({ operation, requesterUserId: "a", oldParticipantIds, newParticipantIds, currentMemberIds });
@@ -23,6 +23,20 @@ describe("approval policy foundation", () => {
   test("owner has no bypass and unavailable former-member consent is blocked", () => {
     expect(resolve("update", ["a", "b"], ["a", "b"])).toEqual({ policy: "all_required", candidateUserIds: ["b"] });
     expect(() => resolveApprovalPolicy({ operation: "update", requesterUserId: "a", oldParticipantIds: ["a", "former"], newParticipantIds: ["a"], currentMemberIds: ["a", "b"] })).toThrow(/former-member/);
+  });
+
+  test("treats description and time of day as the only direct-update fields", () => {
+    const before: MetadataRevision = { ledgerAmountMinor: 100, ledgerCurrency: "NZD", expenseDate: "2026-11-27", originalText: "Lunch", description: "Lunch", frequency: "one_off", expectation: "expected", participantUserIds: ["a", "b"], tagIds: ["t2", "t1"], coarseTime: "morning", foreign: { amountMinor: 50, currency: "USD", rate: { numerator: "2", denominator: "1" }, source: "manual_rate", rateDate: "2026-11-27" } };
+    expect(isMetadataOnlyUpdate(before, { ...before, description: "Dinner", tagIds: ["t1", "t2"], participantUserIds: ["b", "a"] })).toBe(true);
+    expect(isMetadataOnlyUpdate(before, { ...before, coarseTime: "evening" })).toBe(true);
+    expect(isMetadataOnlyUpdate(before, { ...before, coarseTime: undefined, exactTime: undefined })).toBe(true);
+    expect(isMetadataOnlyUpdate({ ...before, coarseTime: undefined, exactTime: "14:30" }, { ...before, coarseTime: undefined, exactTime: "14:30", description: "Snack" })).toBe(true);
+    expect(isMetadataOnlyUpdate({ ...before, coarseTime: undefined, exactTime: "14:30" }, { ...before, coarseTime: "afternoon", exactTime: undefined })).toBe(true);
+    expect(isMetadataOnlyUpdate(before, { ...before, ledgerAmountMinor: 200 })).toBe(false);
+    expect(isMetadataOnlyUpdate(before, { ...before, description: "Dinner", categoryId: "cat" })).toBe(false);
+    expect(isMetadataOnlyUpdate(before, { ...before, exactTime: "15:00" })).toBe(false);
+    expect(isMetadataOnlyUpdate(before, { ...before, foreign: { ...before.foreign!, rate: { numerator: "3", denominator: "1" } } })).toBe(false);
+    expect(isMetadataOnlyUpdate(before, { ...before, participantUserIds: ["a"] })).toBe(false);
   });
 
   test("evaluates NONE, ALL_REQUIRED and ANY_ONE decisions", () => {

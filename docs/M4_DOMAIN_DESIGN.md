@@ -1,6 +1,6 @@
 # Annoying — M4 Domain Design
 
-Status: revised after M4.1 review; Participation Model supersedes the earlier Allocation Model. M4.1 is implemented; M4.2 is pending. Design defaults identified below are proposed implementation decisions, not independently verified behaviour. Scope: M4.1–M4.4. This document supersedes conflicting expense, FX, approval and notification provisions in earlier project documents; M3 authentication/security and Carbon visual requirements remain in force.
+Status: revised for the M4.3 closeout. Participation Model supersedes the earlier Allocation Model. M4.1 and M4.2 are implemented. M4.3 real expense UX and this closeout are the current product. M4.4 is AI-assisted Capture, not financial analytics. Design defaults below remain the business rules. This document supersedes conflicting expense, FX, approval and notification provisions in earlier project documents; M3 authentication/security and Carbon visual requirements remain in force.
 
 ## 1. Product intent
 
@@ -24,7 +24,7 @@ Recorded by is the immutable creator; request author is the actor proposing chan
 
 ## 4. Approval policies and operation matrix
 
-All changes (including description, category, tags, dates, time, participants, amount and currency) follow the same attribution policy. Self-only create/update is directly effective with history. No Owner override. Requester submission is their own consent; do not create a fake approval by another user. Eligible approvers are current members; resolve server-side and persist the policy and candidate set at submission.
+Financial changes follow the attribution policy below. A current member who is already a participant in the current confirmed expense may directly apply an UPDATE that changes only the description, the time of day, or both. The server decides that by comparing the validated canonical proposal with the confirmed revision. It does not trust a client changed-field list or a skip-approval flag. Any other changed field, including date, category, tags, original text, amount, currency, foreign details, frequency, expectation, or participants, uses the ordinary policy for the whole update. A requester who is not an existing participant does not get the exception. Owner role adds no bypass. CREATE, DELETE, and RESTORE are unchanged. A direct metadata update still creates a sealed revision and a permanent request with policy `NONE`, records the requester, enforces the observed revision and the one-pending-request constraint, and does not invent another person's approval.
 
 | Operation | Required approval |
 |---|---|
@@ -35,7 +35,7 @@ All changes (including description, category, tags, dates, time, participants, a
 
 The DELETE rule preserves affected-member consent while satisfying the user's confirmed requirement that deleting one's own expense needs any one other member in a multi-member household. A single-member household behaves as a personal ledger for that member's own records. No bypass for historical expenses belonging to removed members.
 
-Example: Oscar creates Rosie-only expense → Rosie approval. Oscar and Rosie shared expense → Rosie approval. Rosie proposes transferring her spending to Oscar → Oscar approval. Rosie removes Oscar from a shared expense → Oscar approval. Oscar edits his own category → immediate, audited. Oscar deletes his own expense in a three-member household → Rosie OR Alex. Oscar deletes an expense involving Rosie and Alex → both approve. Same policy for non-financial fields.
+Example: Oscar creates Rosie-only expense → Rosie approval. Oscar and Rosie shared expense → Rosie approval. Rosie proposes transferring her spending to Oscar → Oscar approval. Rosie removes Oscar from a shared expense → Oscar approval. Oscar, already a participant, edits only the description or time of day → immediate sealed revision, no approval task. Oscar edits category, amount, or participants → ordinary approval. Oscar deletes his own expense in a three-member household → Rosie OR Alex. Oscar deletes an expense involving Rosie and Alex → both approve.
 
 Policy modes: `NONE`, `ALL_REQUIRED`, `ANY_ONE`. ALL_REQUIRED: any rejection resolves request as rejected, all approvals required. ANY_ONE: first approval resolves approved; individual rejection is recorded, request remains pending until all candidates reject (design default). Once terminal, further decisions are disallowed; unanswered candidates remain historically distinguishable from votes. Only eligible active members may decide; one immutable decision per request/person. Optional rejection comment, also allow optional approval comment. No mandatory rejection reason. Validate text length and escape on display. No automatic expiry. Requester may withdraw pending request (design default); resubmission creates a fresh request with fresh approvals, never edits a submitted proposal.
 
@@ -106,9 +106,12 @@ Use the same semantics for categories, trends, recurrence, expectations and futu
 
 - M4.1 Ledger Foundation: schema/migrations, exact money and (historical M4.1) allocation helpers, currency period resolution/change service and existing household integration, taxonomy persistence primitives, revision/request/approval schema and pure policy calculation. No public expense write paths or fake completed approvals. Preserve existing real-household empty UX. Review schema before engine implementation.
 - M4.2 Participation & Approval Engine: replace allocation model with participant model using forward migration; close M4.1 review findings; authenticated transactional create/update/delete/restore/decision/withdraw/cancel operations, current revision and idempotency invariants, membership-removal integration, durable notification persistence, real integration/security tests. No broad UI redesign.
-- M4.3 Real Expense UX & Notifications: wire Capture, Activity/detail/history, approvals, currency settings confirmation, category/tag controls, notification centre. Replace relevant real-household mock paths, retain prototype tests/fixtures where explicitly isolated. Physical device review.
-- M4.4 Financial Queries & Autocomplete: real dashboard/insights, period-aware exact aggregation, search/filters, member participation metrics and historical suggestions; full regression and reconciliation.
-- M5 AI; M6 recurring/budgets/financial intelligence (not duplicate base notification system); M7 production hardening/deployment.
+- M4.3 Real Expense UX and focused closeout: compact Capture, Activity date ranges, history timeline, approval inbox, notification deep links, and the metadata-only update exception. Manual capture stays independent of live AI. New categories suggested by inference require an explicit confirmation before they are created. Taxonomy reads do not create categories.
+- M4.4 AI-assisted Capture and category/tag suggestions.
+- M4.5 Financial Queries, Insights, search, and historical autocomplete.
+- M5 AI memory and personalization.
+- M6 Recurring expenses, budgets, and financial intelligence.
+- M7 Production release and hardening.
 
 ## 12. Required verification
 
@@ -116,7 +119,7 @@ Test exact parsing/formatting and 0/2/3 minor-unit currencies, max bounds, manua
 
 ## 13. Explicit design defaults and deferred decisions
 
-User-confirmed: currency cutover tomorrow or today when empty; no reconversion; historical date selects period; amount and currency per expense; manual FX when needed; participation without monetary allocation and independent household/member metrics; self-only create/update immediate; all fields subject to affected-member rule; self-delete needs any one other member, single-member exception; member removal cancels relevant requests; no expiry; permanent history and optional rejection comments; display names; notifications and personal/shared analytics. Design defaults adopted for implementation: ANY_ONE rejection semantics, restore uses deletion policy, withdrawal, immutable revisions, one pending request and base check, no future actuals, conservative cancellation and former-member correction blocking, no retroactive period changes, guard existing pending proposals during currency cutover. If repository constraints require changing these, stop and report the choice rather than silently weakening invariants. Deferred: sophisticated conflict merging, archived-member dispute resolution, account/household deletion, refunds/income/negative entries, actual payer/debt settlement, external FX, notification push, AI, recurring/budgets, production proxy/backup/security verification.
+User-confirmed: currency cutover tomorrow or today when empty; no reconversion; historical date selects period; amount and currency per expense; manual FX when needed; participation without monetary allocation and independent household/member metrics; self-only create immediate; a current participant may update description and time of day without further approval; every other field stays subject to the affected-member rule; self-delete needs any one other member, single-member exception; member removal cancels relevant requests; no expiry; permanent history and optional rejection comments; display names; notifications and personal/shared analytics. A suggested new category is created only after explicit confirmation. Design defaults adopted for implementation: ANY_ONE rejection semantics, restore uses deletion policy, withdrawal, immutable revisions, one pending request and base check, no future actuals, conservative cancellation and former-member correction blocking, no retroactive period changes, guard existing pending proposals during currency cutover. If repository constraints require changing these, stop and report the choice rather than silently weakening invariants. Deferred: sophisticated conflict merging, archived-member dispute resolution, account/household deletion, refunds/income/negative entries, actual payer/debt settlement, external FX, notification push, AI, recurring/budgets, production proxy/backup/security verification.
 
 
 ## 14. M4.1-to-M4.2 transition

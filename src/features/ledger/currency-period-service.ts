@@ -73,3 +73,24 @@ export function scheduleHouseholdCurrencyChange(input: { householdId: string; ac
 export function effectiveHouseholdCurrency(householdId: string, now: Date, timezone: string, store: Store = database) {
   return resolveCurrencyPeriod(householdId, householdLocalDate(now, timezone), store).currency;
 }
+
+export type CurrencyChangeView = {
+  today: string;
+  timezone: string;
+  nextDay: string;
+  current: CurrencyPeriod;
+  scheduled: { id: string; currency: string; effectiveFrom: string } | null;
+  periods: CurrencyPeriod[];
+  effectiveCurrency: string;
+};
+
+export function householdCurrencyView(householdId: string, now = new Date(), store: Store = database): CurrencyChangeView {
+  const household = store.sqlite.prepare("select timezone,default_currency defaultCurrency from household where id=?").get(householdId) as { timezone: string; defaultCurrency: string } | undefined;
+  if (!household) throw new Error("Household not found.");
+  const today = householdLocalDate(now, household.timezone);
+  const current = resolveCurrencyPeriod(householdId, today, store);
+  const scheduled = store.sqlite.prepare("select id,currency,effective_from effectiveFrom from household_currency_period where household_id=? and effective_from>? order by effective_from limit 1").get(householdId, today) as { id: string; currency: string; effectiveFrom: string } | undefined;
+  if (household.defaultCurrency !== current.currency) store.sqlite.prepare("update household set default_currency=?,updated_at=? where id=?").run(current.currency, now.getTime(), householdId);
+  const periods = store.sqlite.prepare("select id,household_id householdId,currency,effective_from effectiveFrom,effective_to effectiveTo from household_currency_period where household_id=? order by effective_from").all(householdId) as CurrencyPeriod[];
+  return { today, timezone: household.timezone, nextDay: addLocalDays(today, 1), current, scheduled: scheduled ?? null, periods, effectiveCurrency: current.currency };
+}

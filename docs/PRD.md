@@ -86,6 +86,10 @@ Expenses may also have optional, user-editable tags such as Household, Essential
 - Migrations and tested backup/restore on a configurable persistent volume.
 - No telemetry or external transfer by default beyond explicitly configured AI requests.
 
+## Current sequencing
+
+M4.3 is the real expense experience and its closeout. M4.4 is AI-assisted Capture and category or tag suggestions. M4.5 is Financial Queries, Insights, search, and historical autocomplete. M5 is AI memory and personalization. M6 is recurring expenses, budgets, and financial intelligence. M7 is production release and hardening. A current expense participant may update the description and time of day without another approval. A suggested new category is created only after the person confirms it.
+
 ## Later enhancements
 
 PWA installation/offline behavior; Web Push; bank feeds; receipt OCR/attachments; import/export; richer permissions and account recovery; advanced recurring automation, forecasting, and income/savings tracking. Vector search requires demonstrated need. Native apps and public SaaS tenancy are not current commitments.
