@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { openDatabase } from "@/db/database";
 import { database } from "@/db/database";
-import { evaluateApprovalDecision, resolveApprovalPolicy, type ApprovalDecision, type ExpenseOperation } from "@/domain/approval-policy";
+import { evaluateApprovalDecision, isMetadataOnlyUpdate, resolveApprovalPolicy, type ApprovalDecision, type ExpenseOperation } from "@/domain/approval-policy";
 import { validateExpenseContent, type ForeignDetail } from "@/domain/expense";
 import { MAX_STORED_MINOR } from "@/domain/money";
 import { validateParticipantIds } from "@/domain/participants";
@@ -28,13 +28,21 @@ export type ExpenseRequestDto = {
   candidateUserIds: string[]; candidates: { id: string; name: string }[];
   decisions: { userId: string; userName: string; decision: ApprovalDecision; comment: string | null; decidedAt: number }[];
   createdAt: number; resolvedAt: number | null; resolutionActor: { id: string; name: string } | null; resolutionCause: string | null; resolutionReason: string | null;
+  base: ExpenseRevisionDto | null; proposed: ExpenseRevisionDto;
 };
 export type ExpenseRevisionDto = {
   id: string; expenseId: string; revisionNumber: number; currencyPeriodId: string; ledgerAmountMinor: number; ledgerCurrency: string;
   originalText: string; description: string; expenseDate: string; coarseTime: string | null; exactTime: string | null;
   category: { id: string; label: string } | null; frequency: RevisionContent["frequency"]; expectation: RevisionContent["expectation"];
-  deleted: boolean; sealedAt: number; participantUserIds: string[]; tags: { id: string; name: string }[]; actorUserId: string; createdAt: number;
+  deleted: boolean; sealedAt: number; participantUserIds: string[]; participants: { id: string; name: string }[]; tags: { id: string; name: string }[]; actorUserId: string; actorName: string; createdAt: number;
   foreign: { amountMinor: number; currency: string; rateNumerator: string; rateDenominator: string; source: ForeignDetail["source"]; rateDate: string | null } | null;
+};
+export type ActualExpenseDto = {
+  id: string; revisionId: string; amountMinor: number; currency: string; expenseDate: string; description: string;
+  category: { id: string; label: string; iconKey: string; colorKey: string } | null; participantUserIds: string[]; participants: { id: string; name: string }[];
+};
+export type NotificationDto = {
+  id: string; type: string; actorUserId: string | null; actorName: string | null; expenseId: string | null; requestId: string | null; createdAt: number; readAt: number | null;
 };
 export type CrossPeriodConfirmation = { ledgerAmountMinor: number; ledgerCurrency: string };
 
@@ -58,6 +66,13 @@ function storeIdempotency(store: Store, householdId: string, actorId: string, sc
   store.sqlite.prepare("insert into expense_idempotency(household_id,user_id,action_scope,key,fingerprint,result_type,result_id,created_at) values(?,?,?,?,?,?,?,?)").run(householdId, actorId, scope, key, digest, resultType, resultId, now);
 }
 function currentMembers(store: Store, householdId: string) { return (store.sqlite.prepare("select user_id userId from membership where household_id=? order by user_id").all(householdId) as { userId: string }[]).map((row) => row.userId); }
+function userNames(store: Store, ids: readonly string[]) {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map<string, string>();
+  const placeholders = unique.map(() => "?").join(",");
+  const rows = store.sqlite.prepare(`select id,name from user where id in (${placeholders})`).all(...unique) as { id: string; name: string }[];
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
 function revisionParticipants(store: Store, revisionId: string) { return (store.sqlite.prepare("select user_id userId from expense_participant where revision_id=? order by user_id").all(revisionId) as { userId: string }[]).map((row) => row.userId); }
 function notify(store: Store, input: { householdId: string; recipientId: string; type: string; actorId?: string; expenseId?: string; requestId?: string; dedupeKey: string; now: number }) {
   store.sqlite.prepare(`insert into notification(id,household_id,recipient_user_id,type,actor_user_id,expense_id,request_id,dedupe_key,created_at)
@@ -123,6 +138,7 @@ function applyApprovedRevision(store: Store, request: RequestRow, now: number) {
 }
 
 export function submitExpenseRequest(input: { householdId: string; actorUserId: string; operation: ExpenseOperation; expenseId?: string; expectedRevisionId?: string; crossPeriodConfirmation?: CrossPeriodConfirmation; content?: RevisionContent; idempotencyKey: string; now?: number }, store: Store = database) {
+  try {
   return store.sqlite.transaction(() => {
     const now = input.now ?? Date.now(); const householdId = boundedId(input.householdId, "Household"); const actorId = boundedId(input.actorUserId, "Actor"); requireCurrentMembership(householdId, actorId, false, store);
     const scope = `submit:${input.operation}`; const payload = { ...input, now: undefined, participantUserIds: input.content ? validateParticipantIds(input.content.participantUserIds) : undefined, tagIds: input.content?.tagIds ? [...input.content.tagIds].sort() : undefined };
@@ -152,7 +168,10 @@ export function submitExpenseRequest(input: { householdId: string; actorUserId: 
       else { if (input.content || !currentDeleted) throw new LedgerError("Only a deleted expense can be restored."); content = revisionContent(store, baseRevisionId); }
     }
     const built = validateAndBuildRevision(store, householdId, actorId, expenseId, content, isDeleted, now, historicalTaxonomy);
-    const policy = resolveApprovalPolicy({ operation: input.operation, requesterUserId: actorId, oldParticipantIds: oldParticipants, newParticipantIds: built.participants, currentMemberIds: currentMembers(store, householdId) });
+    const directMetadata = input.operation === "update" && oldParticipants.includes(actorId) && isMetadataOnlyUpdate(revisionContent(store, baseRevisionId!), content);
+    const policy = directMetadata
+      ? { policy: "none" as const, candidateUserIds: [] as string[] }
+      : resolveApprovalPolicy({ operation: input.operation, requesterUserId: actorId, oldParticipantIds: oldParticipants, newParticipantIds: built.participants, currentMemberIds: currentMembers(store, householdId) });
     const requestId = randomUUID(); const state: RequestState = policy.policy === "none" ? "approved" : "pending";
     store.sqlite.prepare(`insert into expense_request(id,household_id,expense_id,operation,requester_user_id,base_revision_id,proposed_revision_id,policy,candidate_user_ids,state,created_at,decided_at,resolved_by_user_id,resolution_cause)
       values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(requestId, householdId, expenseId, input.operation, actorId, baseRevisionId, built.revisionId, policy.policy, JSON.stringify(policy.candidateUserIds), state, now, state === "approved" ? now : null, state === "approved" ? actorId : null, state === "approved" ? "policy_none" : null);
@@ -162,6 +181,11 @@ export function submitExpenseRequest(input: { householdId: string; actorUserId: 
     storeIdempotency(store, householdId, actorId, scope, input.idempotencyKey, idem.digest, "request", requestId, now);
     return getRequest(requestId, householdId, actorId, store);
   }).immediate();
+  } catch (error) {
+    if (error instanceof LedgerError) throw error;
+    if (error instanceof Error && /UNIQUE constraint failed: expense_request\.expense_id/.test(error.message)) throw new LedgerError("A pending request already exists for this expense.", 409);
+    throw error;
+  }
 }
 
 export function decideExpenseRequest(input: { householdId: string; actorUserId: string; requestId: string; decision: ApprovalDecision; comment?: string; idempotencyKey: string; now?: number }, store: Store = database) {
@@ -209,7 +233,8 @@ export function getRequest(requestId: string, householdId: string, actorUserId: 
   return { id: row.id as string, householdId: row.householdId as string, expenseId: row.expenseId as string, operation: row.operation as ExpenseOperation, status: row.state as RequestState, policy: row.policy as Policy,
     requester: { id: row.requesterUserId as string, name: row.requesterName as string }, baseRevisionId: (row.baseRevisionId as string | null), proposedRevisionId: row.proposedRevisionId as string,
     candidateUserIds, candidates: candidateUserIds.map((id) => ({ id, name: names.get(id) ?? "Unknown member" })), decisions, createdAt: row.createdAt as number, resolvedAt: row.resolvedAt as number | null,
-    resolutionActor: row.resolvedByUserId ? { id: row.resolvedByUserId as string, name: row.resolverName as string } : null, resolutionCause: row.resolutionCause as string | null, resolutionReason: row.resolutionReason as string | null };
+    resolutionActor: row.resolvedByUserId ? { id: row.resolvedByUserId as string, name: row.resolverName as string } : null, resolutionCause: row.resolutionCause as string | null, resolutionReason: row.resolutionReason as string | null,
+    base: row.baseRevisionId ? readRevisionDto(store, row.baseRevisionId as string) : null, proposed: readRevisionDto(store, row.proposedRevisionId as string) };
 }
 
 export type ActualExpenseQuery = { currency?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number };
@@ -219,15 +244,33 @@ function actualExpenseRows(householdId: string, store: Store, query: ActualExpen
   if (query.dateFrom && !/^\d{4}-\d{2}-\d{2}$/.test(query.dateFrom)) throw new LedgerError("Start date is invalid.");
   if (query.dateTo && !/^\d{4}-\d{2}-\d{2}$/.test(query.dateTo)) throw new LedgerError("End date is invalid.");
   return store.sqlite.prepare(`select e.id,r.id revisionId,r.ledger_amount_minor amountMinor,r.ledger_currency currency,r.expense_date expenseDate,r.description,
+    r.category_id categoryId,r.category_label categoryLabel,c.icon_key iconKey,c.color_key colorKey,
     (select json_group_array(user_id) from (select user_id from expense_participant where revision_id=r.id order by user_id)) participantUserIds
-    from expense e join expense_revision r on r.id=e.current_revision_id where e.household_id=? and r.is_deleted=0 and r.sealed_at is not null
+    from expense e join expense_revision r on r.id=e.current_revision_id left join category c on c.id=r.category_id where e.household_id=? and r.is_deleted=0 and r.sealed_at is not null
       and (? is null or r.ledger_currency=?) and (? is null or r.expense_date>=?) and (? is null or r.expense_date<=?)
-    order by r.expense_date desc,e.id ${bounded ? "limit ? offset ?" : ""}`).all(householdId, query.currency ?? null, query.currency ?? null, query.dateFrom ?? null, query.dateFrom ?? null, query.dateTo ?? null, query.dateTo ?? null, ...(bounded ? [limit, offset] : [])) as { id: string; revisionId: string; amountMinor: number; currency: string; expenseDate: string; description: string; participantUserIds: string }[];
+    order by r.expense_date desc,e.id ${bounded ? "limit ? offset ?" : ""}`).all(householdId, query.currency ?? null, query.currency ?? null, query.dateFrom ?? null, query.dateFrom ?? null, query.dateTo ?? null, query.dateTo ?? null, ...(bounded ? [limit, offset] : [])) as { id: string; revisionId: string; amountMinor: number; currency: string; expenseDate: string; description: string; categoryId: string | null; categoryLabel: string | null; iconKey: string | null; colorKey: string | null; participantUserIds: string }[];
+}
+function toActualExpense(row: { id: string; revisionId: string; amountMinor: number; currency: string; expenseDate: string; description: string; categoryId: string | null; categoryLabel: string | null; iconKey: string | null; colorKey: string | null; participantUserIds: string }, names: Map<string, string>): ActualExpenseDto {
+  const participantUserIds = JSON.parse(row.participantUserIds) as string[];
+  return { id: row.id, revisionId: row.revisionId, amountMinor: row.amountMinor, currency: row.currency, expenseDate: row.expenseDate, description: row.description, category: row.categoryId ? { id: row.categoryId, label: row.categoryLabel ?? "Category", iconKey: row.iconKey ?? "book-open", colorKey: row.colorKey ?? "chart-7" } : null, participantUserIds, participants: participantUserIds.map((id) => ({ id, name: names.get(id) ?? "Former member" })) };
 }
 export function listActualExpenses(householdId: string, actorUserId: string, queryOrStore: ActualExpenseQuery | Store = {}, suppliedStore: Store = database) {
   const store = "sqlite" in queryOrStore ? queryOrStore : suppliedStore; const query = "sqlite" in queryOrStore ? {} : queryOrStore;
   requireCurrentMembership(householdId, actorUserId, false, store);
-  return actualExpenseRows(householdId, store, query, true);
+  const rows = actualExpenseRows(householdId, store, query, true);
+  const names = userNames(store, rows.flatMap((row) => JSON.parse(row.participantUserIds) as string[]));
+  return rows.map((row) => toActualExpense(row, names));
+}
+export function spendingTotals(householdId: string, actorUserId: string, query: { dateFrom?: string; dateTo?: string } = {}, store: Store = database) {
+  requireCurrentMembership(householdId, actorUserId, false, store);
+  const rows = actualExpenseRows(householdId, store, query, false);
+  const totals = new Map<string, bigint>();
+  for (const row of rows) totals.set(row.currency, (totals.get(row.currency) ?? 0n) + BigInt(row.amountMinor));
+  return [...totals.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([currency, total]) => ({ currency, totalMinor: total.toString() }));
+}
+export function countActualExpenses(householdId: string, actorUserId: string, query: ActualExpenseQuery, store: Store = database) {
+  requireCurrentMembership(householdId, actorUserId, false, store);
+  return actualExpenseRows(householdId, store, query, false).length;
 }
 export function getExpenseDetail(expenseId: string, householdId: string, actorUserId: string, store: Store = database) {
   requireCurrentMembership(householdId, actorUserId, false, store);
@@ -243,11 +286,32 @@ export function getExpenseDetail(expenseId: string, householdId: string, actorUs
     ledgerAmountMinor: row.ledgerAmountMinor as number, ledgerCurrency: row.ledgerCurrency as string, originalText: row.originalText as string, description: row.description as string, expenseDate: row.expenseDate as string,
     coarseTime: row.coarseTime as string | null, exactTime: row.exactTime as string | null, category: row.categoryId ? { id: row.categoryId as string, label: row.categoryLabel as string } : null,
     frequency: row.frequency as RevisionContent["frequency"], expectation: row.expectation as RevisionContent["expectation"], deleted: Boolean(row.isDeleted), sealedAt: row.sealedAt as number,
-    participantUserIds: JSON.parse(row.participantUserIds as string) as string[], tags: store.sqlite.prepare("select tag_id id,tag_name name from expense_revision_tag where revision_id=? order by tag_id").all(row.id) as { id: string; name: string }[],
-    actorUserId: row.actorUserId as string, createdAt: row.createdAt as number, foreign: row.foreignAmountMinor === null ? null : { amountMinor: row.foreignAmountMinor as number, currency: row.foreignCurrency as string,
+    participantUserIds: JSON.parse(row.participantUserIds as string) as string[], participants: [] as { id: string; name: string }[], tags: store.sqlite.prepare("select tag_id id,tag_name name from expense_revision_tag where revision_id=? order by tag_id").all(row.id) as { id: string; name: string }[],
+    actorUserId: row.actorUserId as string, actorName: "", createdAt: row.createdAt as number, foreign: row.foreignAmountMinor === null ? null : { amountMinor: row.foreignAmountMinor as number, currency: row.foreignCurrency as string,
       rateNumerator: row.rateNumerator as string, rateDenominator: row.rateDenominator as string, source: row.rateSource as ForeignDetail["source"], rateDate: row.rateDate as string | null } }));
+  const names = userNames(store, [...revisions.flatMap((revision) => revision.participantUserIds), ...revisions.map((revision) => revision.actorUserId), (expense as { createdBy: string }).createdBy]);
+  for (const revision of revisions) { revision.participants = revision.participantUserIds.map((id) => ({ id, name: names.get(id) ?? "Former member" })); revision.actorName = names.get(revision.actorUserId) ?? "Former member"; }
   const requests = store.sqlite.prepare("select id from expense_request where expense_id=? and household_id=? order by created_at").all(expenseId, householdId) as { id: string }[];
-  return { expense, revisions, requests: requests.map((request) => getRequest(request.id, householdId, actorUserId, store)) };
+  const expenseRow = expense as { id: string; createdBy: string; createdAt: number; currentRevisionId: string | null };
+  return { expense: { ...expenseRow, createdByName: names.get(expenseRow.createdBy) ?? "Former member" }, revisions, requests: requests.map((request) => getRequest(request.id, householdId, actorUserId, store)) };
+}
+function readRevisionDto(store: Store, revisionId: string): ExpenseRevisionDto {
+  const row = store.sqlite.prepare(`select r.id,r.expense_id expenseId,r.revision_number revisionNumber,r.currency_period_id currencyPeriodId,r.ledger_amount_minor ledgerAmountMinor,r.ledger_currency ledgerCurrency,
+    r.original_text originalText,r.description,r.expense_date expenseDate,r.coarse_time coarseTime,r.exact_time exactTime,r.category_id categoryId,r.category_label categoryLabel,r.frequency,r.expectation,
+    r.is_deleted isDeleted,r.sealed_at sealedAt,r.foreign_amount_minor foreignAmountMinor,r.foreign_currency foreignCurrency,r.exchange_rate_numerator rateNumerator,r.exchange_rate_denominator rateDenominator,
+    r.exchange_rate_source rateSource,r.exchange_rate_date rateDate,r.actor_user_id actorUserId,r.created_at createdAt,
+    (select json_group_array(user_id) from (select user_id from expense_participant where revision_id=r.id order by user_id)) participantUserIds
+    from expense_revision r where r.id=?`).get(revisionId) as Record<string, unknown> | undefined;
+  if (!row) throw new LedgerError("Revision not found.", 404);
+  const participantUserIds = JSON.parse(row.participantUserIds as string) as string[];
+  const names = userNames(store, [...participantUserIds, row.actorUserId as string]);
+  return { id: row.id as string, expenseId: row.expenseId as string, revisionNumber: row.revisionNumber as number, currencyPeriodId: row.currencyPeriodId as string,
+    ledgerAmountMinor: row.ledgerAmountMinor as number, ledgerCurrency: row.ledgerCurrency as string, originalText: row.originalText as string, description: row.description as string, expenseDate: row.expenseDate as string,
+    coarseTime: row.coarseTime as string | null, exactTime: row.exactTime as string | null, category: row.categoryId ? { id: row.categoryId as string, label: row.categoryLabel as string } : null,
+    frequency: row.frequency as RevisionContent["frequency"], expectation: row.expectation as RevisionContent["expectation"], deleted: Boolean(row.isDeleted), sealedAt: row.sealedAt as number,
+    participantUserIds, participants: participantUserIds.map((id) => ({ id, name: names.get(id) ?? "Former member" })), tags: store.sqlite.prepare("select tag_id id,tag_name name from expense_revision_tag where revision_id=? order by tag_id").all(row.id) as { id: string; name: string }[],
+    actorUserId: row.actorUserId as string, actorName: names.get(row.actorUserId as string) ?? "Former member", createdAt: row.createdAt as number, foreign: row.foreignAmountMinor === null ? null : { amountMinor: row.foreignAmountMinor as number, currency: row.foreignCurrency as string,
+      rateNumerator: row.rateNumerator as string, rateDenominator: row.rateDenominator as string, source: row.rateSource as ForeignDetail["source"], rateDate: row.rateDate as string | null } };
 }
 export function listApprovalRequests(householdId: string, actorUserId: string, store: Store = database) {
   requireCurrentMembership(householdId, actorUserId, false, store);
@@ -258,13 +322,24 @@ export function listApprovalRequests(householdId: string, actorUserId: string, s
   const mapRows = (rows: unknown[]) => (rows as { id: string }[]).map((request) => getRequest(request.id, householdId, actorUserId, store));
   return { needsMyApproval: mapRows(needsMyApproval), waitingForOthers: mapRows(waitingForOthers), resolved: mapRows(resolved) };
 }
-export function spendingSummary(householdId: string, actorUserId: string, currency: string, store: Store = database) {
+export function spendingSummary(householdId: string, actorUserId: string, currency: string, storeOrRange: Store | { dateFrom?: string; dateTo?: string } = database, range: { dateFrom?: string; dateTo?: string } = {}) {
+  const store = "sqlite" in storeOrRange ? storeOrRange : database;
+  const dates = "sqlite" in storeOrRange ? range : storeOrRange;
   if (!/^[A-Z]{3}$/.test(currency)) throw new LedgerError("An explicit ISO currency scope is required.");
-  requireCurrentMembership(householdId, actorUserId, false, store); const expenses = actualExpenseRows(householdId, store, { currency }, false); const household = expenses.reduce((sum, item) => sum + BigInt(item.amountMinor), 0n); const members = new Map<string, { personal: bigint; shared: bigint }>();
+  requireCurrentMembership(householdId, actorUserId, false, store); const expenses = actualExpenseRows(householdId, store, { currency, dateFrom: dates.dateFrom, dateTo: dates.dateTo }, false); const household = expenses.reduce((sum, item) => sum + BigInt(item.amountMinor), 0n); const members = new Map<string, { personal: bigint; shared: bigint }>();
   for (const expense of expenses) { const ids = JSON.parse(expense.participantUserIds) as string[]; for (const id of ids) { const value = members.get(id) ?? { personal: 0n, shared: 0n }; if (ids.length === 1) value.personal += BigInt(expense.amountMinor); else value.shared += BigInt(expense.amountMinor); members.set(id, value); } }
   return { currency, householdTotalMinor: household.toString(), members: [...members.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([userId, value]) => ({ userId, personalMinor: value.personal.toString(), sharedMinor: value.shared.toString(), involvedMinor: (value.personal + value.shared).toString() })) };
 }
-export function listNotifications(householdId: string, actorUserId: string, store: Store = database) { requireCurrentMembership(householdId, actorUserId, false, store); return store.sqlite.prepare("select id,type,actor_user_id actorUserId,expense_id expenseId,request_id requestId,created_at createdAt,read_at readAt from notification where household_id=? and recipient_user_id=? order by created_at desc limit 100").all(householdId, actorUserId); }
+export function listNotifications(householdId: string, actorUserId: string, store: Store = database): NotificationDto[] { requireCurrentMembership(householdId, actorUserId, false, store); return store.sqlite.prepare("select n.id,n.type,n.actor_user_id actorUserId,actor.name actorName,n.expense_id expenseId,n.request_id requestId,n.created_at createdAt,n.read_at readAt from notification n left join user actor on actor.id=n.actor_user_id where n.household_id=? and n.recipient_user_id=? order by n.created_at desc limit 100").all(householdId, actorUserId) as NotificationDto[]; }
+export function countUnreadNotifications(householdId: string, actorUserId: string, store: Store = database) {
+  requireCurrentMembership(householdId, actorUserId, false, store);
+  return (store.sqlite.prepare("select count(*) value from notification where household_id=? and recipient_user_id=? and read_at is null").get(householdId, actorUserId) as { value: number }).value;
+}
+export function listPendingRequests(householdId: string, actorUserId: string, store: Store = database) {
+  requireCurrentMembership(householdId, actorUserId, false, store);
+  const rows = store.sqlite.prepare("select id from expense_request where household_id=? and state='pending' order by created_at desc").all(householdId) as { id: string }[];
+  return rows.map((row) => getRequest(row.id, householdId, actorUserId, store));
+}
 export function markNotificationRead(householdId: string, actorUserId: string, notificationId: string, store: Store = database, now = Date.now()) { return store.sqlite.transaction(() => { requireCurrentMembership(householdId, actorUserId, false, store); const result = store.sqlite.prepare("update notification set read_at=? where id=? and household_id=? and recipient_user_id=? and read_at is null").run(now, notificationId, householdId, actorUserId); if (result.changes !== 1 && !store.sqlite.prepare("select 1 from notification where id=? and household_id=? and recipient_user_id=?").get(notificationId, householdId, actorUserId)) throw new LedgerError("Notification not found.", 404); }).immediate(); }
 
 export const MAX_LEDGER_MINOR = Number(MAX_STORED_MINOR);

@@ -9,7 +9,7 @@ import { openDatabase } from "@/db/database";
 import { removeHouseholdMember } from "@/features/auth/membership-service";
 import { initializeHouseholdLedger, scheduleHouseholdCurrencyChange } from "./currency-period-service";
 import { archiveCategory } from "./taxonomy-service";
-import { decideExpenseRequest, getExpenseDetail, listActualExpenses, listApprovalRequests, listNotifications, markNotificationRead, spendingSummary, submitExpenseRequest, withdrawExpenseRequest } from "./expense-service";
+import { countUnreadNotifications, decideExpenseRequest, getExpenseDetail, listActualExpenses, listApprovalRequests, listNotifications, markNotificationRead, spendingSummary, spendingTotals, submitExpenseRequest, withdrawExpenseRequest } from "./expense-service";
 
 const directories: string[] = [];
 type Store = ReturnType<typeof openDatabase>;
@@ -237,6 +237,94 @@ describe("M4.2 participation and approval engine", () => {
     expect(detail.requests[0]).toMatchObject({ operation: "create", status: "cancelled", requester: { id: "owner", name: "owner" }, candidateUserIds: ["alice"], resolutionActor: { id: "owner", name: "owner" }, resolutionCause: "membership_removal" });
     expect(db.sqlite.prepare("select actor_user_id actorUserId from notification where request_id=? and type='request_cancelled'").get(request.id)).toEqual({ actorUserId: "owner" });
     expect(() => decideExpenseRequest({ householdId: "home", actorUserId: "alice", requestId: request.id, decision: "approve", idempotencyKey: "removed" }, db)).toThrow();
+    db.sqlite.close();
+  });
+
+  test("counts unread notifications beyond a caller-supplied page and keeps filtered totals on the full set", () => {
+    const db = fixture();
+    const first = submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "create", content: { ...content(["owner"]), expenseDate: "2026-11-01", ledgerAmountMinor: 100 }, idempotencyKey: "page-1" }, db);
+    submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "create", content: { ...content(["owner"]), expenseDate: "2026-11-20", ledgerAmountMinor: 250 }, idempotencyKey: "page-2" }, db);
+    expect(first.status).toBe("approved");
+    expect(countUnreadNotifications("home", "alice", db)).toBeGreaterThan(0);
+    expect(listNotifications("home", "alice", db)[0]).toMatchObject({ actorName: "owner" });
+    const page = listActualExpenses("home", "owner", { currency: "NZD", dateFrom: "2026-11-01", dateTo: "2026-11-30", limit: 1, offset: 0 }, db);
+    expect(page).toHaveLength(1);
+    expect(spendingSummary("home", "owner", "NZD", db, { dateFrom: "2026-11-01", dateTo: "2026-11-30" }).householdTotalMinor).toBe("350");
+    expect(spendingSummary("home", "owner", "NZD", db, { dateFrom: "2026-11-20", dateTo: "2026-11-20" }).householdTotalMinor).toBe("250");
+    db.sqlite.close();
+  });
+});
+
+describe("metadata-only participant updates", () => {
+  function confirmedShared(db: ReturnType<typeof fixture>, participants = ["alice", "bob"]) {
+    const created = submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "create", content: content(participants), idempotencyKey: `create-${participants.join("-")}` }, db);
+    if (created.status === "pending") {
+      for (const id of participants.filter((person) => person !== "alice")) decideExpenseRequest({ householdId: "home", actorUserId: id, requestId: created.id, decision: "approve", idempotencyKey: `approve-${id}` }, db);
+    }
+    const detail = getExpenseDetail(created.expenseId, "home", "alice", db);
+    const current = detail.revisions.find((revision) => revision.id === detail.expense.currentRevisionId);
+    if (!current) throw new Error("missing revision");
+    return { expenseId: created.expenseId, revisionId: current.id };
+  }
+
+  test("applies description and time of day immediately for an existing participant", () => {
+    const db = fixture();
+    const current = confirmedShared(db);
+    const updated = submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "update", expenseId: current.expenseId, expectedRevisionId: current.revisionId, content: { ...content(["alice", "bob"]), description: "Late lunch", coarseTime: "evening" }, idempotencyKey: "meta" }, db);
+    expect(updated.status).toBe("approved");
+    expect(updated.policy).toBe("none");
+    expect(updated.decisions).toEqual([]);
+    expect(updated.resolutionCause).toBe("policy_none");
+    expect(listApprovalRequests("home", "bob", db).needsMyApproval).toEqual([]);
+    const replay = submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "update", expenseId: current.expenseId, expectedRevisionId: current.revisionId, content: { ...content(["alice", "bob"]), description: "Late lunch", coarseTime: "evening" }, idempotencyKey: "meta" }, db);
+    expect(replay.id).toBe(updated.id);
+    const detail = getExpenseDetail(current.expenseId, "home", "alice", db);
+    expect(detail.revisions).toHaveLength(2);
+    expect(detail.expense.currentRevisionId).toBe(updated.proposedRevisionId);
+    expect(detail.revisions[1]?.description).toBe("Late lunch");
+    expect(detail.revisions[1]?.coarseTime).toBe("evening");
+    expect(db.sqlite.prepare("select count(*) value from expense_approval where request_id=?").get(updated.id)).toEqual({ value: 0 });
+    db.sqlite.close();
+  });
+
+  test("keeps exact foreign details and exact time on an unrelated description edit", () => {
+    const db = fixture();
+    const foreign = { amountMinor: 1000, currency: "USD", rate: { numerator: 39n, denominator: 20n }, source: "derived_from_payment" as const, rateDate: "2026-11-27" };
+    const created = submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "create", content: { ...content(["alice", "bob"], 1950), foreign, exactTime: "14:30" }, idempotencyKey: "fx" }, db);
+    decideExpenseRequest({ householdId: "home", actorUserId: "bob", requestId: created.id, decision: "approve", idempotencyKey: "fx-ok" }, db);
+    const current = getExpenseDetail(created.expenseId, "home", "alice", db).expense.currentRevisionId;
+    const updated = submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "update", expenseId: created.expenseId, expectedRevisionId: current ?? "", content: { ...content(["alice", "bob"], 1950), description: "Renamed", foreign, exactTime: "14:30" }, idempotencyKey: "fx-edit" }, db);
+    expect(updated.status).toBe("approved");
+    expect(updated.proposed.exactTime).toBe("14:30");
+    expect(updated.proposed.foreign).toMatchObject({ rateNumerator: "39", rateDenominator: "20", source: "derived_from_payment", amountMinor: 1000, currency: "USD" });
+    db.sqlite.close();
+  });
+
+  test("does not let a non-participant, an owner, or an amount change skip approval", () => {
+    const db = fixture();
+    const solo = confirmedShared(db, ["alice"]);
+    const outsider = submitExpenseRequest({ householdId: "home", actorUserId: "bob", operation: "update", expenseId: solo.expenseId, expectedRevisionId: solo.revisionId, content: { ...content(["alice"]), description: "Changed by Bob" }, idempotencyKey: "outsider" }, db);
+    expect(outsider.status).toBe("pending");
+    expect(outsider.candidateUserIds).toEqual(["alice"]);
+    expect(() => submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "update", expenseId: solo.expenseId, expectedRevisionId: solo.revisionId, content: { ...content(["alice"]), description: "Owner edit" }, idempotencyKey: "owner-blocked" }, db)).toThrow(/pending request/);
+
+    const shared = confirmedShared(db);
+    const owner = submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "update", expenseId: shared.expenseId, expectedRevisionId: shared.revisionId, content: { ...content(["alice", "bob"]), description: "Owner description" }, idempotencyKey: "owner" }, db);
+    expect(owner.status).toBe("pending");
+    expect(owner.candidateUserIds).toEqual(["alice", "bob"]);
+
+    const owned = confirmedShared(db, ["owner", "alice"]);
+    const amount = submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "update", expenseId: owned.expenseId, expectedRevisionId: owned.revisionId, content: { ...content(["owner", "alice"], 2_000), description: "Bigger lunch" }, idempotencyKey: "amount" }, db);
+    expect(amount.status).toBe("pending");
+    expect(amount.policy).toBe("all_required");
+    expect(() => submitExpenseRequest({ householdId: "home", actorUserId: "owner", operation: "update", expenseId: owned.expenseId, expectedRevisionId: "stale", content: { ...content(["owner", "alice"]), description: "Only words" }, idempotencyKey: "stale" }, db)).toThrow(/changed since/);
+    db.sqlite.close();
+  });
+
+  test("scopes spending totals by currency across the whole range", () => {
+    const db = fixture();
+    submitExpenseRequest({ householdId: "home", actorUserId: "alice", operation: "create", content: content(["alice"], 100), idempotencyKey: "nzd" }, db);
+    expect(spendingTotals("home", "alice", { dateFrom: "2026-11-01", dateTo: "2026-11-30" }, db)).toEqual([{ currency: "NZD", totalMinor: "100" }]);
     db.sqlite.close();
   });
 });
